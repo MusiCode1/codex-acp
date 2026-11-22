@@ -31,6 +31,8 @@ import type {AcpClientConnection, AcpV2Connection} from "./ACPSessionConnection"
 export interface StartAcpServerOptions {
     /** Path to the codex executable. Falls back to process.env.CODEX_PATH. */
     codexPath?: string;
+    /** Per-agent environment for every app-server child. Provider overrides take precedence. */
+    env?: Record<string, string>;
     /** Codex config object. Falls back to JSON.parse(process.env.CODEX_CONFIG). */
     config?: unknown;
     /** Model provider. Falls back to process.env.MODEL_PROVIDER. */
@@ -70,6 +72,7 @@ export function startAcpServer(
     });
 
     const startupState = {
+        agentEnv: {...opts.env},
         appServerStartupArgs: hookConfig.appServerStartupArgs,
         providerStartupConfig: providerStartupConfig(modelProvider ?? null, hookConfig.sessionConfig ?? {}, null),
     };

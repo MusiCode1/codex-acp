@@ -8,6 +8,8 @@ import {type AppServerExit, describeExit, likelyOutOfMemory} from "./AppServerEx
 export interface SupervisedProcessState {
     connection: CodexConnection;
     codexPath: string | undefined;
+    /** Per-agent values inherited by each generation. */
+    agentEnv?: Record<string, string>;
     /** The arguments the app-server starts with, such as the hook trust override; `app-server` alone when unset. */
     appServerStartupArgs?: string[];
     /** The provider routing that the next app-server starts with; none when unset. */
@@ -16,12 +18,15 @@ export interface SupervisedProcessState {
 }
 
 /** The arguments and the added environment that an app-server of `state` starts with. */
-export function appServerStartup(state: Pick<SupervisedProcessState, "appServerStartupArgs" | "providerStartupConfig">): {
+export function appServerStartup(state: Pick<SupervisedProcessState, "agentEnv" | "appServerStartupArgs" | "providerStartupConfig">): {
     args: string[];
     env: Record<string, string>;
 } {
     const providerStartupConfig = state.providerStartupConfig ?? NO_PROVIDER_STARTUP_CONFIG;
-    return {args: [...(state.appServerStartupArgs ?? ["app-server"]), ...providerStartupConfig.args], env: providerStartupConfig.env};
+    return {
+        args: [...(state.appServerStartupArgs ?? ["app-server"]), ...providerStartupConfig.args],
+        env: {...state.agentEnv, ...providerStartupConfig.env},
+    };
 }
 
 /** One Codex app-server child and its connection. */

@@ -120,4 +120,64 @@ describe("CodexEventHandler - web search events", () => {
             "data/web-search-action-titles.json"
         );
     });
+
+    it("emits rawOutput on completion when item.results is populated", async () => {
+        const results = [
+            { title: "Agent Client Protocol", url: "https://agentclientprotocol.com" },
+        ];
+        const notifications: ServerNotification[] = [
+            {
+                method: "item/started",
+                params: {
+                    threadId: sessionId,
+                    turnId: "turn-1",
+                    startedAtMs: 0,
+                    item: {
+                        type: "webSearch",
+                        id: "web-search-results-1",
+                        query: "agent client protocol",
+                        results: null,
+                        action: {
+                            type: "search",
+                            query: "agent client protocol",
+                            queries: null,
+                        },
+                    },
+                },
+            },
+            {
+                method: "item/completed",
+                params: {
+                    threadId: sessionId,
+                    turnId: "turn-1",
+                    completedAtMs: 0,
+                    item: {
+                        type: "webSearch",
+                        id: "web-search-results-1",
+                        query: "agent client protocol",
+                        results,
+                        action: {
+                            type: "search",
+                            query: "agent client protocol",
+                            queries: null,
+                        },
+                    },
+                },
+            },
+        ];
+
+        await setupPromptAndSendNotifications(mockFixture, sessionId, sessionState, notifications);
+
+        const updates = mockFixture
+            .getAcpConnectionEvents([])
+            .filter((event) => event.method === "sessionUpdate")
+            .map((event) => event.args[0]?.update);
+
+        expect(updates).toContainEqual({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "web-search-results-1",
+            status: "completed",
+            rawOutput: results,
+        });
+    });
 });

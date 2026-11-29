@@ -10,13 +10,22 @@ export class WebSearchReporter {
     }
 
     static completed(item: WebSearchItem): ToolFacts {
-        return {...facts(item, "update"), status: "completed"};
+        return {
+            ...facts(item, "update"),
+            status: "completed",
+            ...(item.results != null ? {opaqueResult: item.results} : {}),
+        };
     }
 
     /** The replay of a web search. Every client gets the same `rawInput`. */
     static history(item: WebSearchItem): ToolFacts {
         const {standard: _standard, ...replayed} = facts(item, "start");
-        return {...replayed, kind: "search", status: "completed"};
+        return {
+            ...replayed,
+            kind: "search",
+            status: "completed",
+            ...(item.results != null ? {opaqueResult: item.results} : {}),
+        };
     }
 }
 

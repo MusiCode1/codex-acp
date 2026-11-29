@@ -27,6 +27,7 @@ import {appServerStartup, CodexAppServerSupervisor} from "./app-server-recovery/
 import {prepareCodexHookConfig} from "./CodexHookConfig";
 import {createAcpAgentRouter} from "./AcpAgentRouter";
 import type {AcpClientConnection, AcpV2Connection} from "./ACPSessionConnection";
+import type {McpOverAcpToHttp} from "./McpServerConfig";
 
 export interface StartAcpServerOptions {
     /** Path to the codex executable. Falls back to process.env.CODEX_PATH. */
@@ -99,9 +100,9 @@ export function startAcpServer(
 
     const acpJsonStream = createJsonStream(readable, writable);
 
-    function createAgent(connection: AcpClientConnection | AcpV2Connection): CodexAcpServer {
+    function createAgent(connection: AcpClientConnection | AcpV2Connection, toHttp: McpOverAcpToHttp): CodexAcpServer {
         const appServerClient = new CodexAppServerClient(codexProcessState.connection.connection);
-        const codexClient = new CodexAcpClient(appServerClient, hookConfig.sessionConfig, modelProvider);
+        const codexClient = new CodexAcpClient(appServerClient, hookConfig.sessionConfig, modelProvider, toHttp);
         return new CodexAcpServer(
             connection,
             codexClient,

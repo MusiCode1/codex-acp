@@ -26,6 +26,8 @@ import {
     type RealtimeStopExtRequest,
 } from "./RealtimeExtension";
 
+import {SESSION_REWIND_METHOD, type SessionRewindRequest} from "./SessionRewind";
+
 export {
     AUTH_STATUS_META_KEY,
     AUTH_STATUS_UPDATE_METHOD,
@@ -93,6 +95,7 @@ export type ExtMethodRequest =
     | RealtimeStopExtRequest
     | RealtimeAppendSpeechExtRequest
     | RealtimeListVoicesExtRequest
+    | SessionRewindExtRequest
 
 export function isExtMethodRequest(request: { method: string, params: Record<string, unknown> }): request is ExtMethodRequest {
     return request.method === "authentication/status"
@@ -105,7 +108,8 @@ export function isExtMethodRequest(request: { method: string, params: Record<str
         || request.method === REALTIME_START_METHOD
         || request.method === REALTIME_STOP_METHOD
         || request.method === REALTIME_APPEND_SPEECH_METHOD
-        || request.method === REALTIME_LIST_VOICES_METHOD;
+        || request.method === REALTIME_LIST_VOICES_METHOD
+        || request.method === SESSION_REWIND_METHOD;
 }
 
 /**
@@ -128,6 +132,11 @@ export type LegacySetSessionModelExtRequest = {
 export type GoalControlExtRequest = {
     method: typeof GOAL_CONTROL_METHOD | typeof LEGACY_GOAL_CONTROL_METHOD;
     params: GoalControlRequest;
+}
+
+export type SessionRewindExtRequest = {
+    method: typeof SESSION_REWIND_METHOD;
+    params: SessionRewindRequest;
 }
 
 export async function legacySetSessionModel(

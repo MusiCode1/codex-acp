@@ -1,5 +1,4 @@
 import type {ModeKind} from "./app-server/ModeKind";
-import type {ServiceTier} from "./app-server/ServiceTier";
 import type {
     ApprovalsReviewer,
     AskForApproval,
@@ -10,23 +9,32 @@ import type {
     ThreadStatus,
 } from "./app-server/v2";
 import type {SessionInstructions} from "./ClientSystemPrompt";
+import type {McpStartupFailure} from "./mcp/McpStartupTracker";
 
-export type SessionMetadata = {
-    sessionId: string,
+export type SessionOptionMetadata = {
     currentModelId: string,
     models: Model[],
     collaborationMode: ModeKind,
-    modelProvider?: string | null,
-    currentServiceTier?: ServiceTier | null,
-    threadStatus?: ThreadStatus,
-    additionalDirectories: string[],
-    skippedMcpServers?: string[],
-    instructions?: SessionInstructions,
-    sessionTitle?: string | null,
+    currentServiceTier?: string | null,
     activePermissionProfileId?: string | null,
     approvalPolicy?: AskForApproval,
     approvalsReviewer?: ApprovalsReviewer,
     permissionProfiles?: PermissionProfileSummary[],
+};
+
+export type SessionMetadata = SessionOptionMetadata & {
+    sessionId: string,
+    modelProvider?: string | null,
+    threadStatus?: ThreadStatus,
+    additionalDirectories: string[],
+    skippedMcpServers?: string[],
+    mcpStartupFailures?: McpStartupFailure[],
+    instructions?: SessionInstructions,
+    sessionTitle?: string | null,
+    /** Codex's display preview for a resumed thread without a saved name. */
+    sessionPreviewTitle?: string | null,
+    /** Whether `thread/revert` takes the thread, see `isRewindableThread`. */
+    rewindable?: boolean,
 }
 
 export type SessionMetadataWithThread = SessionMetadata & {

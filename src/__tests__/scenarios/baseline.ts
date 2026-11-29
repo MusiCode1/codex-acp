@@ -105,10 +105,15 @@ const DYNAMIC_TOOL_RESULTS: Record<string, Record<string, string>> = {
  * The bug fixes of the compatibility rule that change the messages of the scenarios:
  * - the MCP startup tool call id is unique, so it ends with a random id;
  * - the report that completes a dynamic tool call has the result of the tool in `content`.
+ * - a command approval keeps the command visible in the title.
  */
 function withBugFixes(scenario: string, messages: RecordedMessage[]): RecordedMessage[] {
     const results = {...DYNAMIC_TOOL_RESULTS[scenario]};
     return messages.map(message => {
+        if (scenario === "command-approval" && message.method === "session/request_permission") {
+            const params = message.params as Json;
+            return {...message, params: {...params, toolCall: {...(params["toolCall"] as Json), title: "npm install"}}};
+        }
         const update = sessionUpdate(message);
         if (update === undefined || typeof update["toolCallId"] !== "string") return message;
         const toolCallId = update["toolCallId"];
@@ -136,7 +141,9 @@ const MCP_COMMAND = {
 /**
  * The feature changes of the compatibility rule that change the messages of the scenarios:
  * the `/mcp` command has a new description and an input hint.
- * Initialize also advertises text-only append system prompts and client-set titles.
+ * Session config options put permissions and collaboration modes after the model options.
+ * Initialize also advertises text-only append system prompts, client-set titles, and session options.
+ * It no longer advertises `sessionCapabilities.subagents`, which the subagent RFD does not define for an Agent.
  * Only a command that equals the baseline `/mcp` command changes.
  */
 export function withFeatureChanges(messages: RecordedMessage[]): RecordedMessage[] {
@@ -147,9 +154,20 @@ export function withFeatureChanges(messages: RecordedMessage[]): RecordedMessage
             const capabilities = params["agentCapabilities"] as Json | undefined;
             const session = capabilities?.["sessionCapabilities"] as Json | undefined;
             if (session) {
+                const {subagents: _subagents, ...kept} = session;
                 return {...message, params: {...params, agentCapabilities: {
-                    ...capabilities, sessionCapabilities: {...session, systemPrompt: {}, title: {}},
+                    ...capabilities, auth: {...capabilities?.["auth"] as Json, status: {}},
+                    sessionCapabilities: {...kept, systemPrompt: {}, title: {}, options: {}},
                 }}};
+            }
+        }
+        if (message.direction === "response") {
+            const params = message.params as Json;
+            const options = params?.["configOptions"];
+            if (Array.isArray(options)) {
+                const isMode = (option: Json) => option["id"] === "mode" || option["id"] === "collaboration_mode";
+                const configOptions = [...options.filter(option => !isMode(option)), ...options.filter(isMode)];
+                return {...message, params: {...params, configOptions}};
             }
         }
         const update = sessionUpdate(message);
@@ -224,7 +242,22 @@ export function withOutputOnce(messages: RecordedMessage[]): RecordedMessage[] {
 
 /** The baseline messages with the allowed differences applied, except the merge of the tool call reports. */
 export function expectedFromBaseline(scenario: string, baseline: RecordedMessage[]): RecordedMessage[] {
-    return withFeatureChanges(withBugFixes(scenario, withoutAirOnlyMessages(baseline)));
+    // The baseline sent the first prompt's title at turn end. The fixture records the prompt before its steps.
+    const ordered = [...baseline];
+    const titleIndex = ordered.findIndex(message => {
+        const update = sessionUpdate(message);
+        return update?.["sessionUpdate"] === "session_info_update" && update["title"] === "Go";
+    });
+    if (titleIndex !== -1) {
+        const title = ordered.splice(titleIndex, 1);
+        const commands = ordered.findIndex(message => sessionUpdate(message)?.["sessionUpdate"] === "available_commands_update");
+        ordered.splice(commands + 1, 0, ...title);
+    }
+    // The scenario's account/read reports no account and requiresOpenaiAuth: false.
+    return withFeatureChanges(withBugFixes(scenario, withoutAirOnlyMessages(ordered))).flatMap(message =>
+        message.method === "_auth/status_update"
+            ? [message, {direction: "notify", method: "auth/status_update", params: {state: "not_required"}}]
+            : [message]);
 }
 
 /**

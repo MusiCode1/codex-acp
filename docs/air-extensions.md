@@ -20,6 +20,7 @@ It describes only this adapter.
 - [Plan content delta and plan review](#plan-content-delta-and-plan-review)
 - [Goal](#goal)
 - [Recommended config values](#recommended-config-values)
+- [Model reasoning efforts](#model-reasoning-efforts)
 - [Async tasks](#async-tasks)
 - [Agent file-change report](#agent-file-change-report)
 - [Session failure](#session-failure)
@@ -27,6 +28,7 @@ It describes only this adapter.
 - [Session index](#session-index)
 - [Context compaction](#context-compaction)
 - [Session fork point](#session-fork-point)
+- [Session rewind](#session-rewind)
 - [Presentation hints](#presentation-hints)
 - [Predicted follow-up prompt](#predicted-follow-up-prompt)
 - [Removed keys](#removed-keys)
@@ -59,8 +61,13 @@ Only these differences are allowed:
   After a cancelled or failed permission request, the next update carries every field again.
   ACP defines no merge for `_meta` keys, so the `_meta` of each report keeps every key that the adapter sent before.
 - Bug fixes: a unique MCP startup tool call id, the result of a dynamic tool in `content`,
-  no output after a tool call ended, and a terminal status for a replayed image generation.
+  no output after a tool call ended, a terminal status for a replayed image generation,
+  and the command as the title of a command approval.
 - Feature changes for every client: the `/mcp` command has a new description and an input hint.
+  The adapter advertises [`auth.status`](auth-status.md) and sends `auth/status_update` alongside the legacy `_auth/status_update`.
+  Session `configOptions` list model, reasoning effort, fast mode, permissions mode, and collaboration mode
+  in that order, omitting unavailable options.
+  The first recorded text prompt starts automatic naming during the turn. Its text supplies the fallback title if generation or saving fails.
 - The client gets no AIR-only key.
   That is no `_meta.jetbrains.air` key and none of the earlier keys in [Removed keys](#removed-keys).
 - The output of a command arrives once, in the chunks or in `content`, as [Zed conventions](#zed-conventions) describe.
@@ -166,6 +173,7 @@ A client that is not AIR gets no `jetbrains` key and no `goal` key in the `initi
 | `nativeSubagentSessions` | Reports a Codex subagent as a native ACP child session. | [Native subagent sessions](#native-subagent-sessions) |
 | `codexHooks` | Lets AIR review and trust startup hooks before it opens a session. | [Hook trust](#hook-trust) |
 | `sessionIndex` | Serves `session/list` as the session index of AIR, as the ACP session list extensions RFD and RFD #2161 describe, adds rename and archive requests, and pushes the changed rows of a cwd to a subscription. | [Session index](#session-index) |
+| `sessionRewind` | Accepts `_session/rewind`, and announces its session cursors with the `rewind` capability. ACP v1 only. | [Session rewind](#session-rewind) |
 
 Five agent capabilities come with `sessionIndex` and are listed exactly when it is. The client does not declare them:
 
@@ -218,6 +226,7 @@ The adapter sends these keys only to AIR. "AIR" in the gate column means that th
 | `permission` | `session/request_permission` request `_meta.jetbrains.air` | `{version: 1, title, description?}` | AIR |
 | `permission` | permission option `_meta.jetbrains.air` | `{version: 1, description}` | AIR |
 | `recommendedValue` | `model` and `reasoning_effort` config options, `_meta.jetbrains.air` | option value string | `recommendedValue` |
+| `reasoningEfforts` | entry of the `model` config option, `_meta.jetbrains.air` | `{values, recommended?}` | AIR |
 | `asyncTasks` | `tool_call_update._meta.jetbrains.air` | `{backgrounded: true}` | `asyncTasks` |
 | `agentFileChangeReportRequest` | `session/prompt` request `_meta.jetbrains.air` (client to agent) | `{version: 1, requestId}` | `agentFileChangeReport` |
 | `agentFileChangeReport` | `session_info_update._meta.jetbrains.air` | report object | `agentFileChangeReport` |
@@ -356,10 +365,10 @@ The other clients get the same fields as before the AIR extensions.
 | `webSearch` | `kind: search`, a title that names the query or the page, `rawInput = {query, action}`. | A live report has `rawInput = {type, id, query, action}`. |
 | `imageGeneration` | `kind: other`, `title: "Image generation"`. The revised prompt and the image go to `content`. A saved image without data goes to `content` as a resource link. | The start has `rawInput = {id}`. The end has `rawOutput = {status, revisedPrompt, result, savedPath}`, and no resource link. |
 | `plan` item (the Markdown plan of plan mode) | With `planContentDelta`, appended text in `plan_update`. | `plan_update` snapshots when the client shows plans. Otherwise the whole plan in one `agent_message_chunk` when the plan item completes. |
-| Turn plan (`turn/plan/updated`) | standard `plan` with entries | The same. |
+| Turn plan (`turn/plan/updated`) | `plan_update` with an `items` plan when the client shows plans, otherwise standard `plan` with entries. See [Plans](plans.md). | The same. |
 | `contextCompaction` | `compaction_update` when the client declares `session.compaction`. Otherwise a synthetic tool call with `_meta.jetbrains.air.contextCompaction`. | The same, without `_meta`. |
 | `agentMessage` | `agent_message_chunk` with `_meta.jetbrains.air.phase` when Codex reports a phase. | No `_meta`. |
-| Command, file change, or sandbox permission request | See [Tool call of the request](#tool-call-of-the-request). | `kind`, `status: pending`, and a generic title such as `Run command` or `Edit files`, also for a started tool call. No `_meta`. |
+| Command, file change, or sandbox permission request | See [Tool call of the request](#tool-call-of-the-request). | `kind`, `status: pending`, and a title, also for a started tool call. Command approvals keep the started title or show the command; other requests use a generic title or a network title. No `_meta`. |
 | `imageView`, fuzzy search, MCP startup | standard shape. A fuzzy search that finds no file sends `locations: []`. | The same. |
 
 ## Diff patch
@@ -542,7 +551,10 @@ The `toolCall` is an ACP `ToolCallUpdate`. The client merges it into the stored 
   A client without `rawInputRendering` also gets it as text in `content`.
 
 A client that is not AIR gets the request tool call of the adapter before the AIR extensions.
-It always carries `kind` and `status: pending`, and a generic title such as `Run command`, `Edit files`, or a network title.
+It always carries `kind` and `status: pending`. A started command keeps its title, including a parsed read, search, or list title.
+An approval without a start uses the command without its shell wrapper as the title, so Zed keeps the command visible.
+When Codex supplies no command, the title describes the parsed action or falls back to `Run command`.
+File changes and network approvals keep their generic or network titles.
 Its `locations` hold every path of the Codex command actions.
 
 Command approvals use `kind: execute`. File changes use `kind: edit`.
@@ -711,6 +723,7 @@ A client must not assume support for an action that is not advertised.
 
 The client sends `_session/goal` with `sessionId` and `action`.
 `set` also requires a non-blank `objective`.
+While a [session rewind](#session-rewind) runs, `set` and `resume` fail with `invalidRequest` (`-32600`): retry after the rewind.
 `/goal` stays the user-facing way to set, pause, resume, or clear a goal.
 The adapter still accepts `_codex/session/goal_control` as a legacy alias. It does not advertise the alias.
 
@@ -775,11 +788,46 @@ When the client declares `recommendedValue`, a selector with a recommendation ca
 
 Without the capability, the config options keep their old shape and carry no recommendation.
 
+## Model reasoning efforts
+
+The `reasoningEfforts` key lets a client show the efforts of a model before the user selects it.
+It applies to the entries of the `model` config selector.
+
+The key needs no capability, because it only adds data.
+The adapter sends it to every AIR client. A client that is not AIR gets no `reasoningEfforts` key.
+
+A model entry with efforts carries:
+
+```json
+{
+  "value": "gpt-5.6-luna",
+  "name": "5.6 Luna",
+  "_meta": {
+    "jetbrains": {
+      "air": {
+        "version": 1,
+        "reasoningEfforts": { "values": ["low", "medium", "high", "xhigh"], "recommended": "medium" }
+      }
+    }
+  }
+}
+```
+
+- `values` lists the effort ids of the model in the Codex order. The `reasoning_effort` selector uses the same order.
+- `recommended` is the `defaultReasoningEffort` of the model. The adapter sends it only when `values` contains it.
+- For the current model, `recommended` is the effort that `recommendedValue` names on the `reasoning_effort` selector.
+- An entry of a model without efforts gets no `reasoningEfforts` key.
+- The current model that is not in the Codex catalog gets no `reasoningEfforts` key.
+- The adapter sends the key in every answer that carries config options, in ACP v1 and v2.
+- Subagent model selectors do not carry the key.
+
 ## Async tasks
 
 Codex app-server owns shell commands that keep running after their tool call.
-The adapter exposes them as async tasks when the client declares `asyncTasks`.
-Without the capability, the adapter sends no async task update.
+The legacy Air extension exposes them as async tasks when the client declares `asyncTasks`.
+Without the capability, the adapter sends no legacy async task update.
+ACP v1 uses `async_task_spawned`, `async_task_progress`, and `async_task_state_update`.
+ACP v2 uses standard terminals and background snapshots. See [background work](background-work.md).
 
 ### Lifecycle
 
@@ -933,7 +981,7 @@ It does not go out as a `sessionFailure` record. Errors still use `sessionFailur
 | `category` | yes | category | Broad visual group. |
 | `severity` | yes | `warning` or `error` | Inline warning or error presentation. |
 | `title` | yes | string | The complete user-facing text. |
-| `details` | no | string | Long text that does not fit in `title`. |
+| `details` | no | string | Long text that does not fit in `title`, or the cause of a retry. |
 | `actions` | yes | ordered string array | Recovery actions that the adapter recommends. |
 
 ### Identity and revisions
@@ -967,6 +1015,7 @@ It does not go out as a `sessionFailure` record. Errors still use `sessionFailur
 | `warning`, `configWarning`, `deprecationNotice` notifications | `unknown` | none |
 
 A retry warning (`willRetry: true`) has `severity: warning` and no actions.
+A terminal failure (`willRetry: false`) of the same turn updates that incident with `severity: error` and its actions.
 A notice has `severity: warning`.
 A `deprecationNotice` is shown only to a client with the capability. Other clients never saw it.
 
@@ -984,6 +1033,13 @@ An unexpected adapter error uses `Codex encountered an internal error.`
 A notice with details puts `summary — details` in the title when that fits in 240 characters.
 Otherwise the summary goes to `title` and the details go to `details`.
 
+A retry warning puts the trimmed Codex `additionalDetails` in `details`.
+When `additionalDetails` is null or blank, the record has no `details` key.
+Each revision carries only its own details.
+A revision without details does not keep the details of an earlier revision.
+A terminal failure carries no details.
+The adapter does not send the `additionalDetails` of a terminal failure.
+
 ### Recovery
 
 Recovery is internal adapter state and is not sent.
@@ -993,17 +1049,16 @@ Recovery never removes the transcript record.
 
 ## Native subagent sessions
 
-The adapter implements the draft [ACP subagent RFD](https://github.com/agentclientprotocol/agent-client-protocol/pull/1992).
-[Subagent sessions](subagent-sessions.md) describes the lifecycle.
-This section covers only the AIR bridge.
+ACP v2 always uses the standard subagent contract, including for Air clients.
+[Subagent sessions](subagent-sessions.md) describes its lifecycle, delegated messages, and session references.
+This section covers the private Air bridge on ACP v1.
+It sends `subagent_spawned` and `subagent_state_update`.
 
-- The canonical client field is `clientCapabilities.subagents: {}`.
-- Released ACP SDKs can strip that draft field.
-  AIR can instead declare `nativeSubagentSessions` in `_meta.jetbrains.air.capabilities`.
-- Either signal enables native subagent sessions. New clients must prefer the canonical field.
-- The agent always advertises `agentCapabilities.sessionCapabilities.subagents`. It advertises `nativeSubagentSessions` to AIR.
+- Air v1 declares `nativeSubagentSessions` in `_meta.jetbrains.air.capabilities`, or `clientCapabilities.subagents: {}`.
+- Either signal enables the legacy bridge for Air v1.
+- Only that bridge advertises `agentCapabilities.sessionCapabilities.subagents` and `nativeSubagentSessions`.
 - Without either signal, a Codex subagent stays an ordinary tool call.
-  AIR gets `_meta.jetbrains.air.subagent: true` on a spawn. Another client gets the tool call without `_meta`.
+  Air v1 gets `_meta.jetbrains.air.subagent: true` on a spawn. Another client gets the tool call without `_meta`.
 
 ## Session index
 
@@ -1187,10 +1242,11 @@ A thread that is not loaded here has no `state`. A change of `state` is a row ch
 - Errors:
   - A thread that another Codex process holds fails with the `thread_active_writer` reason in `data.reason`.
   - A thread that Codex does not have, or has deleted, fails with `-32002`, as does a thread that `thread/read`
-    shows without a rollout. Unarchive never brings back a deleted thread.
+    shows without a rollout. V2 `session/delete` succeeds if the thread is already gone. Unarchive never brings back a deleted thread.
 - Without `sessionIndex` the three `_session/*` methods answer method-not-found, and `session/delete` keeps
   archiving the thread: old AIR builds send `session/delete` for "Done". Threads they closed that way show as
-  archived to a `sessionIndex` client.
+  archived to a `sessionIndex` client. For a v2 client without the separate archive operation, resume, fork
+  and set-title on a soft-deleted session return `-32002` with `data.sessionId`.
 
 ### Batch get
 
@@ -1402,6 +1458,54 @@ It adds this object to the `session/fork` request:
 - When no message matches, the request fails with `invalidParams`.
 - The fork keeps the history up to the turn that holds the message.
 
+## Session rewind
+
+AIR edits a user message by removing that message and everything after it from the Codex thread, in the same session: same session id, no fork.
+`_session/rewind` asks the agent for that, at a [session cursor](session-cursors.md):
+
+```json
+{ "sessionId": "0f7c…", "cursorId": "before:<turn id>" }
+```
+
+The response is `{ "rewound": true }`, which means that the cut is live and persisted, or `{ "rewound": false, "reason": "<reason>" }` when nothing changed.
+The client keeps its own history then.
+
+- ACP v1 only. The agent lists `sessionRewind` in its `initialize` capabilities only for an AIR client that declares it. Every other client, and every ACP v2 client, gets the method not found (`-32601`).
+- `cursorId` is a cursor that the session announced with the `rewind` capability: the cursor before a turn that starts with a visible user message.
+  The agent adds `rewind` to a cursor only for a declared v1 client, and only when the thread has paginated history and is not ephemeral: Codex cannot revert another thread. Other cursors keep `{ "fork": {} }`, and a request that names one fails with `-32602`.
+  The first turn has no cursor, so a client offers no edit for it.
+- The cut removes the cursor's turn and every later turn. The session no longer announces those cursors, and a request that names one fails with `-32602` as an unknown cursor.
+- A live v1 prompt is not reported to the client that sent it, so its cursor is anchored `after` the last entity that the client holds.
+  After a rewind that is the entity that the client held before the removed message. If the agent holds no such record, for example after the session was resumed without a replay, the next prompt gets no cursor.
+- The adapter clears the predicted follow-up prompt of the session: it was for the removed turns.
+- The reload that `thread/revert` makes sends the client no update.
+- A prompt sent while the rewind runs waits for it, and runs on the rewound thread.
+- `_session/goal` `set` and `resume` can start a turn, so while the rewind runs they fail with `-32600` (`Session <id> is being rewound: retry after the rewind`). `pause` and `clear` are not affected.
+
+| `reason`          | When                                                                                                                                                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `busy`            | A prompt runs, is queued or starts, Codex runs a turn that no prompt started (such as a goal continuation), or a steering request or a system prompt update is in flight. AIR stops the turn before it sends the request. |
+| `backgroundWork`  | A background terminal command or a native subagent runs. The reload of the thread would kill it.                                                                                                         |
+| `providerRefused` | `thread/revert` failed and the turn is still in the thread. The conversation is as it was.                                                                                                               |
+
+A `thread/revert` that fails after the cut, which the thread shows by no longer listing the turn, counts as `rewound: true`.
+When the thread cannot be read to tell, the request fails with the error of `thread/revert`.
+
+The request fails with `-32602` for:
+
+- a `cursorId` that is not a rewind cursor of the session: an unknown id, an id that is no cursor, the cursor of the first turn, of a turn that does not start with a visible user message, or of a turn that is still running (or follows one that is);
+- a session whose thread cannot be reverted (legacy or ephemeral history);
+- a session id that names a native subagent's child session.
+
+A `sessionId` that the agent does not hold fails with `-32002`.
+
+### Codex mapping
+
+The adapter calls `thread/revert` with `{ threadId, beforeTurnId }`, where `beforeTurnId` is the turn of the cursor. Codex persists the cut.
+Every `thread/revert` call, even a failing one, reloads the thread: that interrupts a running turn and kills the background terminals.
+So the adapter decides `busy` and `backgroundWork` before it calls.
+File changes are not reverted. The files stay as the removed turns left them.
+
 ## Presentation hints
 
 The adapter sends these keys only to AIR:
@@ -1428,9 +1532,12 @@ After a turn ends normally, the adapter sends AIR the prompt the user is most li
 - AIR shows the first non-blank `suggestions[].text` as gray text in an empty composer. Tab fills the composer without sending.
 - `suggestions: []` clears the prompt the client holds. The adapter sends it when a new prompt starts and when the new prediction is empty.
   The adapter does not repeat a value it already sent.
-- Codex does not predict prompts, so the adapter asks a cheap model on an ephemeral thread, one extra call per turn.
-  The thread is read-only, never asks for approval, uses low reasoning effort and a minimal system prompt, and is released after the call.
+- The adapter calls the experimental `thread/sample` on the session's own thread, one extra model call per turn.
+  It produces one response on an ephemeral fork that inherits the session's model, configuration and conversation, so most of the context comes from the prompt cache.
+  Tools never run during the sample. The adapter requests `high` reasoning effort, but Codex applies it only for OpenAI providers on models that support effort overrides. Otherwise the session's own effort is used.
+  The prompt asks for one line of at most 240 characters, or nothing.
   The prediction arrives after the prompt response. A prompt that starts first drops it.
+- There is no prediction in plan mode.
 - A turn that is cancelled or fails produces no prediction.
 - `CODEX_ACP_PROMPT_SUGGESTIONS=false` turns the feature off.
 
